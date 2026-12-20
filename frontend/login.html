@@ -1,0 +1,124 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Login - FlipPlay</title>
+    <link rel="stylesheet" href="style.css">
+</head>
+<body>
+    <header class="navbar">
+        <a href="index.html" class="brand">FlipPlay</a>
+        <nav class="nav-links">
+            <a href="index.html" class="nav-link">Katalog</a>
+            <a href="register.html" class="btn btn-primary">Register</a>
+        </nav>
+    </header>
+
+    <main class="auth-wrapper">
+        <section class="card auth-card">
+            <h1 class="section-title">Login ke FlipPlay</h1>
+            <div id="auth-banner" class="banner hidden"></div>
+
+            <form id="login-form" novalidate>
+                <div class="form-group">
+                    <label for="email">Email</label>
+                    <input type="email" id="email" name="email" placeholder="contoh@flipplay.test">
+                    <span id="error-email" class="field-error"></span>
+                </div>
+
+                <div class="form-group">
+                    <label for="password">Password</label>
+                    <input type="password" id="password" name="password" placeholder="Masukkan password">
+                    <span id="error-password" class="field-error"></span>
+                </div>
+
+                <button type="submit" id="submit-btn" class="btn btn-primary btn-block">Login</button>
+            </form>
+
+            <p class="auth-footer">
+                Belum punya akun? <a href="register.html">Daftar sekarang</a>
+            </p>
+        </section>
+    </main>
+
+    <script src="config.js"></script>
+    <script src="api.js"></script>
+    <script>
+        const form = document.querySelector('#login-form');
+        const submitBtn = document.querySelector('#submit-btn');
+        const bannerEl = document.querySelector('#auth-banner');
+
+        const reason = new URLSearchParams(window.location.search).get('reason');
+        const reasonMessages = {
+            registered: {
+                text: 'Registrasi berhasil. Silakan login menggunakan akun Anda.',
+                type: 'success',
+            },
+            expired: {
+                text: 'Sesi Anda telah berakhir atau token tidak valid. Silakan login ulang.',
+                type: 'error',
+            },
+            unauth: {
+                text: 'Silakan login terlebih dahulu untuk mengakses halaman tersebut.',
+                type: 'warning',
+            },
+            forbidden: {
+                text: 'Akses ditolak. Halaman Creator Studio khusus untuk role creator.',
+                type: 'error',
+            },
+            logout: {
+                text: 'Anda berhasil logout.',
+                type: 'success',
+            },
+        };
+
+        if (reason && reasonMessages[reason]) {
+            showBanner(bannerEl, reasonMessages[reason].text, reasonMessages[reason].type);
+        }
+
+        form.addEventListener('submit', async (event) => {
+            event.preventDefault();
+            clearBanner(bannerEl);
+            clearFieldErrors(form);
+            setButtonLoading(submitBtn, true, 'Memproses...', 'Login');
+
+            const payload = {
+                email: form.email.value.trim(),
+                password: form.password.value,
+            };
+
+            try {
+                const response = await fetch(`${API_BASE_URL}/auth/login`, {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json',
+                        Accept: 'application/json',
+                    },
+                    body: JSON.stringify(payload),
+                });
+
+                const result = await response.json().catch(() => null);
+
+                if (response.status === 422 && result?.errors) {
+                    showFieldErrors(form, result.errors);
+                    showBanner(bannerEl, 'Periksa kembali email dan password Anda.', 'error');
+                    return;
+                }
+
+                if (!response.ok) {
+                    showBanner(bannerEl, result?.message || 'Login gagal.', 'error');
+                    return;
+                }
+
+                saveAuth(result.token, result.user);
+                window.location.href = 'index.html';
+            } catch (error) {
+                showBanner(bannerEl, `Tidak dapat terhubung ke server: ${error.message}`, 'error');
+            } finally {
+                setButtonLoading(submitBtn, false, 'Memproses...', 'Login');
+            }
+        });
+    </script>
+</body>
+</html>

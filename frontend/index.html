@@ -1,0 +1,277 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>FlipPlay - Katalog Media</title>
+    <link rel="stylesheet" href="style.css">
+</head>
+<body>
+    <header class="navbar">
+        <a href="index.html" class="brand">FlipPlay</a>
+        <nav class="nav-links">
+            <button type="button" id="nav-catalog" class="nav-link active">Katalog</button>
+            <button type="button" id="nav-collection" class="nav-link hidden">Koleksi Saya</button>
+            <a href="creator.html" id="nav-creator" class="nav-link hidden">Creator Studio</a>
+            <span id="nav-user-badge" class="user-badge hidden"></span>
+            <a href="login.html" id="nav-login" class="nav-link">Login</a>
+            <a href="register.html" id="nav-register" class="btn btn-primary">Register</a>
+            <button type="button" id="nav-logout" class="btn btn-danger hidden">Logout</button>
+        </nav>
+    </header>
+
+    <main class="container">
+        <div id="page-banner" class="banner hidden"></div>
+
+        <section class="hero">
+            <div>
+                <h1 id="page-title">Katalog FlipPlay</h1>
+                <p id="page-subtitle" class="subtitle">Jelajahi film, serial, anime, dan podcast dari para kreator.</p>
+            </div>
+
+            <form id="search-form" class="search-form">
+                <input type="text" id="search-input" placeholder="Cari judul konten...">
+                <button type="submit" id="search-btn" class="btn btn-primary">Cari</button>
+                <button type="button" id="reset-btn" class="btn btn-secondary">Reset</button>
+            </form>
+        </section>
+
+        <div id="status-message" class="status-message"></div>
+        <section id="media-grid" class="media-grid"></section>
+        <div id="pagination" class="pagination"></div>
+    </main>
+
+    <script src="config.js"></script>
+    <script src="api.js"></script>
+    <script>
+        const pageBanner = document.querySelector('#page-banner');
+        const pageTitle = document.querySelector('#page-title');
+        const pageSubtitle = document.querySelector('#page-subtitle');
+        const navCatalog = document.querySelector('#nav-catalog');
+        const navCollection = document.querySelector('#nav-collection');
+        const searchForm = document.querySelector('#search-form');
+        const searchInput = document.querySelector('#search-input');
+        const searchBtn = document.querySelector('#search-btn');
+        const resetBtn = document.querySelector('#reset-btn');
+        const statusEl = document.querySelector('#status-message');
+        const gridEl = document.querySelector('#media-grid');
+        const paginationEl = document.querySelector('#pagination');
+
+        let viewMode = 'catalog';
+        let currentPage = 1;
+        let currentKeyword = '';
+        let collectedIds = new Set();
+
+        async function loadCollectionIds() {
+            if (!getToken()) {
+                collectedIds = new Set();
+                return true;
+            }
+
+            try {
+                const result = await apiFetch('/collection');
+                collectedIds = new Set((result.data || []).map((item) => item.id));
+                return true;
+            } catch (error) {
+                if (error.isExpired) {
+                    return false;
+                }
+                collectedIds = new Set();
+                return true;
+            }
+        }
+
+        function renderMediaCards(items) {
+            if (!items || items.length === 0) {
+                gridEl.innerHTML = '';
+                statusEl.textContent = viewMode === 'collection'
+                    ? 'Koleksi Anda masih kosong.'
+                    : 'Belum ada konten yang ditemukan.';
+                return;
+            }
+
+            const loggedIn = Boolean(getToken());
+
+            gridEl.innerHTML = items.map((item) => {
+                const isCollected = viewMode === 'collection' || collectedIds.has(item.id);
+                const coverHtml = item.thumbnail_url
+                    ? `<img src="${escapeHtml(item.thumbnail_url)}" alt="${escapeHtml(item.title)}" class="media-cover" data-fallback="true">`
+                    : '<div class="media-placeholder">No Cover</div>';
+                const descHtml = item.description
+                    ? escapeHtml(item.description)
+                    : 'Tidak ada deskripsi.';
+                const creatorName = item.creator?.name ? escapeHtml(item.creator.name) : 'Anonim';
+                const actionHtml = loggedIn
+                    ? `<div class="card-actions">
+                            <button type="button" class="btn ${isCollected ? 'btn-danger' : 'btn-secondary'}" data-action="toggle-collection" data-id="${item.id}" data-collected="${isCollected}">
+                                ${isCollected ? 'Hapus Koleksi' : '+ Koleksi'}
+                            </button>
+                       </div>`
+                    : '';
+
+                return `
+                    <article class="media-card">
+                        ${coverHtml}
+                        <div class="media-body">
+                            <div class="badges">
+                                <span class="badge">${escapeHtml(item.type)}</span>
+                                <span class="badge">${escapeHtml(item.genre)}</span>
+                                <span class="badge">${escapeHtml(item.release_year)}</span>
+                            </div>
+                            <h2 class="media-title">${escapeHtml(item.title)}</h2>
+                            <p class="media-desc">${descHtml}</p>
+                            <p class="media-meta">Kreator: ${creatorName}</p>
+                            ${actionHtml}
+                        </div>
+                    </article>
+                `;
+            }).join('');
+
+            attachImageFallbacks(gridEl);
+        }
+
+        async function loadCatalog(page = 1, keyword = '') {
+            viewMode = 'catalog';
+            currentPage = page;
+            currentKeyword = keyword;
+            navCatalog.classList.add('active');
+            navCollection.classList.remove('active');
+            searchForm.classList.remove('hidden');
+            pageTitle.textContent = 'Katalog FlipPlay';
+            pageSubtitle.textContent = 'Jelajahi film, serial, anime, dan podcast dari para kreator.';
+
+            statusEl.textContent = 'Memuat konten FlipPlay...';
+            gridEl.innerHTML = '';
+            paginationEl.innerHTML = '';
+            setButtonLoading(searchBtn, true, 'Mencari...', 'Cari');
+
+            try {
+                const ok = await loadCollectionIds();
+                if (!ok) {
+                    return;
+                }
+
+                const params = new URLSearchParams({ page: String(page) });
+                if (keyword) {
+                    params.set('title', keyword);
+                }
+
+                const result = await apiFetch(`/media?${params.toString()}`);
+                statusEl.textContent = '';
+                renderMediaCards(result.data);
+                renderPagination(paginationEl, result.meta, (nextPage) => {
+                    loadCatalog(nextPage, currentKeyword);
+                });
+            } catch (error) {
+                if (error.isExpired) {
+                    return;
+                }
+                statusEl.textContent = '';
+                showBanner(pageBanner, `Gagal memuat konten: ${error.message}`, 'error');
+            } finally {
+                setButtonLoading(searchBtn, false, 'Mencari...', 'Cari');
+            }
+        }
+
+        async function loadMyCollection() {
+            viewMode = 'collection';
+            navCollection.classList.add('active');
+            navCatalog.classList.remove('active');
+            searchForm.classList.add('hidden');
+            pageTitle.textContent = 'Koleksi Saya';
+            pageSubtitle.textContent = 'Daftar konten yang telah Anda simpan ke koleksi pribadi.';
+
+            statusEl.textContent = 'Memuat koleksi...';
+            gridEl.innerHTML = '';
+            paginationEl.innerHTML = '';
+
+            try {
+                const result = await apiFetch('/collection');
+                collectedIds = new Set((result.data || []).map((item) => item.id));
+                statusEl.textContent = '';
+                renderMediaCards(result.data);
+            } catch (error) {
+                if (error.isExpired) {
+                    return;
+                }
+                statusEl.textContent = '';
+                showBanner(pageBanner, `Gagal memuat koleksi: ${error.message}`, 'error');
+            }
+        }
+
+        searchForm.addEventListener('submit', (event) => {
+            event.preventDefault();
+            clearBanner(pageBanner);
+            loadCatalog(1, searchInput.value.trim());
+        });
+
+        resetBtn.addEventListener('click', () => {
+            searchInput.value = '';
+            clearBanner(pageBanner);
+            loadCatalog(1, '');
+        });
+
+        navCatalog.addEventListener('click', () => {
+            clearBanner(pageBanner);
+            loadCatalog(1, currentKeyword);
+        });
+
+        navCollection.addEventListener('click', () => {
+            clearBanner(pageBanner);
+            loadMyCollection();
+        });
+
+        gridEl.addEventListener('click', async (event) => {
+            const button = event.target.closest('button[data-action="toggle-collection"]');
+            if (!button) {
+                return;
+            }
+
+            const mediaId = Number(button.dataset.id);
+            const isCollected = button.dataset.collected === 'true';
+            const defaultText = isCollected ? 'Hapus Koleksi' : '+ Koleksi';
+
+            clearBanner(pageBanner);
+            setButtonLoading(button, true, 'Memproses...', defaultText);
+
+            try {
+                if (isCollected) {
+                    const res = await apiFetch(`/collection/${mediaId}`, { method: 'DELETE' });
+                    collectedIds.delete(mediaId);
+                    showBanner(pageBanner, res.message || 'Media dihapus dari koleksi.', 'success');
+                } else {
+                    const res = await apiFetch('/collection', {
+                        method: 'POST',
+                        body: JSON.stringify({ media_id: mediaId }),
+                    });
+                    collectedIds.add(mediaId);
+                    showBanner(pageBanner, res.message || 'Media ditambahkan ke koleksi.', 'success');
+                }
+
+                if (viewMode === 'collection') {
+                    await loadMyCollection();
+                } else {
+                    button.dataset.collected = String(!isCollected);
+                    button.textContent = !isCollected ? 'Hapus Koleksi' : '+ Koleksi';
+                    button.classList.toggle('btn-danger', !isCollected);
+                    button.classList.toggle('btn-secondary', isCollected);
+                    button.disabled = false;
+                }
+            } catch (error) {
+                if (error.isExpired) {
+                    return;
+                }
+                if (error.status === 409 || error.status === 403 || error.status === 404) {
+                    showBanner(pageBanner, error.message, 'warning');
+                } else {
+                    showBanner(pageBanner, `Gagal memperbarui koleksi: ${error.message}`, 'error');
+                }
+                setButtonLoading(button, false, 'Memproses...', defaultText);
+            }
+        });
+
+        renderNavigation();
+        loadCatalog(1, '');
+    </script>
+</body>
+</html>
